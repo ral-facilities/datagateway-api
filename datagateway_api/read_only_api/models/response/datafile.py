@@ -1,6 +1,5 @@
-from datetime import datetime
-
-from datagateway_api.read_only_api.models.response.common import EntityModel
+from datagateway_api.read_only_api.models.response.common import DataGatewayDate, EntityModel, Parameter
+from datagateway_api.read_only_api.models.response.dataset import Dataset
 
 
 class Datafile(EntityModel):
@@ -9,6 +8,9 @@ class Datafile(EntityModel):
     description: str | None = None
     doi: str | None = None
     checksum: str | None = None
-    datafileCreateTime: datetime | None = None
-    datafileModTime: datetime | None = None
+    datafileCreateTime: DataGatewayDate | None = None
+    datafileModTime: DataGatewayDate | None = None
     fileSize: int | None = None
+
+    dataset: Dataset | None = None
+    parameters: list[Parameter] | None = None
