@@ -56,6 +56,17 @@ class BaseDataPublication(EntityModel):
     type_: DataPublicationType | None = Field(default=None, alias="type")
 
 
+class FacilityCycle(EntityModel):
+    name: str | None = None
+    description: str | None = None
+    startDate: DataGatewayDate | None = None
+    endDate: DataGatewayDate | None = None
+
+
+class InvestigationFacilityCycle(EntityModel):
+    facilityCycle: FacilityCycle | None = None
+
+
 class InstrumentScientist(EntityModel):
     user: User | None = None
 
@@ -97,6 +108,7 @@ class BaseInvestigation(EntityModel):
 
     facility: Facility | None = None
     type_: EntityType | None = Field(default=None, alias="type")
+    investigationFacilityCycles: list[InvestigationFacilityCycle] | None = None
     investigationInstruments: list[InvestigationInstrument] | None = None
     investigationUsers: list[InvestigationUser] | None = None
 

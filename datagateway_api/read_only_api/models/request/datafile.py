@@ -59,6 +59,10 @@ class DatafileWhereFilters(DatafileIdFilters):
 
 class DatafileIncludeEnum(StrEnum):
     PARAMETERS = "parameters.type"
+    DATASET = "dataset"
+    INVESTIGATION = "dataset.investigation"
+    FACILITY_CYCLES = "dataset.investigation.investigationFacilityCycles.facilityCycle"
+    INSTRUMENTS = "dataset.investigation.investigationInstruments.instrument"
     USERS = "dataset.investigation.investigationUsers.user"
 
 
