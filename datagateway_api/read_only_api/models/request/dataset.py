@@ -64,6 +64,9 @@ class DatasetWhereFilter(DatasetIdFilters):
 
 class DatasetIncludeEnum(StrEnum):
     TYPE = "type"
+    INVESTIGATION = "investigation"
+    FACILITY_CYCLES = "investigation.investigationFacilityCycles.facilityCycle"
+    INSTRUMENTS = "investigation.investigationInstruments.instrument"
     USERS = "investigation.investigationUsers.user"
 
 

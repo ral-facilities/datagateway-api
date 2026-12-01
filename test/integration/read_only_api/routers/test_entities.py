@@ -890,6 +890,7 @@ class TestInvestigations:
         ["includes", "included_body"],
         [
             pytest.param([], {}),
+            pytest.param(["investigationFacilityCycles.facilityCycle"], {"investigationFacilityCycles": []}),
             pytest.param(["investigationInstruments.instrument"], INVESTIGATION_1_INVESTIGATION_INSTRUMENTS),
             pytest.param(["investigationUsers.user"], INVESTIGATION_1_INVESTIGATION_USERS),
             pytest.param(["samples.type"], INVESTIGATION_1_SAMPLES),
@@ -1003,7 +1004,26 @@ class TestDatasets:
 
     @pytest.mark.parametrize(
         ["includes", "included_body"],
-        [pytest.param([], {}), pytest.param(["type"], DATASET_1_TYPE)],
+        [
+            pytest.param([], {}),
+            pytest.param(["type"], DATASET_1_TYPE, id="include type"),
+            pytest.param(["investigation"], {"investigation": INVESTIGATION_1}, id="include investigation"),
+            pytest.param(
+                ["investigation.investigationFacilityCycles.facilityCycle"],
+                {"investigation": {**INVESTIGATION_1, "investigationFacilityCycles": []}},
+                id="include facility cycles",
+            ),
+            pytest.param(
+                ["investigation.investigationInstruments.instrument"],
+                {"investigation": {**INVESTIGATION_1, **INVESTIGATION_1_INVESTIGATION_INSTRUMENTS}},
+                id="include instruments",
+            ),
+            pytest.param(
+                ["investigation.investigationUsers.user"],
+                {"investigation": {**INVESTIGATION_1, **INVESTIGATION_1_INVESTIGATION_USERS}},
+                id="include users",
+            ),
+        ],
     )
     def test_get_dataset(
         self,
@@ -1103,52 +1123,92 @@ class TestDatafiles:
         assert response.status_code == 200, response.text
         assert response.json() == DATAFILE_1190
 
+    @pytest.mark.parametrize(
+        ["includes", "included_body"],
+        [
+            pytest.param([], {}, id="include nothing"),
+            pytest.param(
+                ["parameters.type"],
+                {
+                    "parameters": [
+                        {
+                            "dateTimeValue": "2297-10-17 00:00:00+00:00",
+                            "error": 31126.0,
+                            "id": 1190,
+                            "rangeBottom": 46.0,
+                            "rangeTop": 98.0,
+                            "type": {
+                                "applicableToDataCollection": True,
+                                "applicableToDatafile": True,
+                                "applicableToDataset": True,
+                                "applicableToInvestigation": True,
+                                "applicableToSample": True,
+                                "description": (
+                                    "Training where budget over impact brother far eat. "
+                                    "About couple keep again physical paper structure.\n"
+                                    "Expect my event one. Strategy land technology talk collection."
+                                ),
+                                "enforced": True,
+                                "id": 10,
+                                "maximumNumericValue": 77.0,
+                                "minimumNumericValue": 5.0,
+                                "name": "PARAMETERTYPE 10",
+                                "units": "unit 10",
+                                "unitsFullName": "a",
+                                "valueType": "DATE_AND_TIME",
+                                "verified": True,
+                                "createTime": ANY,
+                                "modTime": ANY,
+                            },
+                            "createTime": ANY,
+                            "modTime": ANY,
+                        },
+                    ],
+                },
+                id="include parameters",
+            ),
+            pytest.param(["dataset"], {"dataset": DATASET_1}, id="include dataset"),
+            pytest.param(
+                ["dataset.investigation"],
+                {"dataset": {**DATASET_1, "investigation": INVESTIGATION_1}},
+                id="include investigation",
+            ),
+            pytest.param(
+                ["dataset.investigation.investigationFacilityCycles.facilityCycle"],
+                {"dataset": {**DATASET_1, "investigation": {**INVESTIGATION_1, "investigationFacilityCycles": []}}},
+                id="include facility cycles",
+            ),
+            pytest.param(
+                ["dataset.investigation.investigationInstruments.instrument"],
+                {
+                    "dataset": {
+                        **DATASET_1,
+                        "investigation": {**INVESTIGATION_1, **INVESTIGATION_1_INVESTIGATION_INSTRUMENTS},
+                    },
+                },
+                id="include instruments",
+            ),
+            pytest.param(
+                ["dataset.investigation.investigationUsers.user"],
+                {"dataset": {**DATASET_1, "investigation": {**INVESTIGATION_1, **INVESTIGATION_1_INVESTIGATION_USERS}}},
+                id="include users",
+            ),
+        ],
+    )
     def test_get_datafile(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
+        includes: list[str],
+        included_body: dict,
     ) -> None:
         response = test_client.get(
-            url="/read-only-api/datafiles/1190?include=%22parameters.type%22",
+            url="/read-only-api/datafiles/1190",
+            params={"include": includes},
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
-        assert response.json() == {
-            **DATAFILE_1190,
-            "parameters": [
-                {
-                    "dateTimeValue": "2297-10-17 00:00:00+00:00",
-                    "error": 31126.0,
-                    "id": 1190,
-                    "rangeBottom": 46.0,
-                    "rangeTop": 98.0,
-                    "type": {
-                        "applicableToDataCollection": True,
-                        "applicableToDatafile": True,
-                        "applicableToDataset": True,
-                        "applicableToInvestigation": True,
-                        "applicableToSample": True,
-                        "description": (
-                            "Training where budget over impact brother far eat. About couple keep again physical paper "
-                            "structure.\nExpect my event one. Strategy land technology talk collection."
-                        ),
-                        "enforced": True,
-                        "id": 10,
-                        "maximumNumericValue": 77.0,
-                        "minimumNumericValue": 5.0,
-                        "name": "PARAMETERTYPE 10",
-                        "units": "unit 10",
-                        "unitsFullName": "a",
-                        "valueType": "DATE_AND_TIME",
-                        "verified": True,
-                        "createTime": ANY,
-                        "modTime": ANY,
-                    },
-                    "createTime": ANY,
-                    "modTime": ANY,
-                },
-            ],
-        }
+        assert response.json() == {**DATAFILE_1190, **included_body}
 
 
 class TestInvestigationUsers:

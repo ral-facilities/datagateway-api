@@ -8,7 +8,6 @@ from datagateway_api.read_only_api.models.response.common import (
     Parameter,
 )
 from datagateway_api.read_only_api.models.response.dataset import Dataset
-from datagateway_api.read_only_api.models.response.facility_cycle import FacilityCycle
 
 
 class SampleType(EntityModel):
@@ -32,10 +31,6 @@ class Publication(EntityModel):
     repositoryId: str | None = None
 
 
-class InvestigationFacilityCycle(EntityModel):
-    facilityCycle: FacilityCycle | None = None
-
-
 class DataCollection(BaseDataCollection):
     dataPublications: list[BaseDataPublication] | None = None
 
@@ -49,5 +44,4 @@ class Investigation(BaseInvestigation):
     samples: list[Sample] | None = None
     parameters: list[Parameter] | None = None
     publications: list[Publication] | None = None
-    investigationFacilityCycles: list[InvestigationFacilityCycle] | None = None
     dataCollectionInvestigations: list[DataCollectionInvestigation] | None = None
