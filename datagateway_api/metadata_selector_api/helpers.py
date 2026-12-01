@@ -190,6 +190,69 @@ def _remove_unloaded_relations(value):
             _remove_unloaded_relations(field_value)
 
 
+def check_metadata_selection(
+    python_icat: PythonICAT,
+    session_id: str,
+    client_pool: ObjectPool,
+    request: MetadataSelectorRequest,
+):
+    """
+    Checks a metadata selector request against ICAT, failing fast: the first problem found raises an error and nothing
+    else is queried. Only IDs are queried, so an invalid request never triggers the expensive fetching
+
+    1. The source investigation must exist and be visible to the user, otherwise a 404 is raised
+    2. Every supplied list is checked in turn. A supplied list, even an empty one, is kept as given, but the first list
+       with an ID that does not belong to the investigation raises a 400
+
+    :param python_icat: PythonICAT instance used to query ICAT as the requesting user
+    :type python_icat: :class:`PythonICAT`
+    :param session_id: The session ID of the requesting user
+    :type session_id: :class:`str`
+    :param client_pool: Client object pool used to fetch an ICAT client
+    :type client_pool: :class:`ObjectPool`
+    :param request: The metadata selector request
+    :type request: :class:`MetadataSelectorRequest`
+    :return: The source investigation (with its facility and type), and the selected IDs of each related list, where
+        None means every related record
+    :rtype: :class:`tuple` of :class:`dict` and :class:`dict`
+    :raises MissingRecordError: If the investigation cannot be found
+    :raises BadRequestError: If a supplied ID does not belong to the investigation
+    """
+    investigation_id = request.id_
+    # Raises a MissingRecordError (404) if the investigation does not exist or the user cannot see it
+    investigation = python_icat.get_with_id(
+        session_id=session_id,
+        entity_type="Investigation",
+        id_=investigation_id,
+        includes=INVESTIGATION_INCLUDES,
+        client_pool=client_pool,
+    )
+
+    selected_ids = {}
+    for field_name in RELATED_ENTITIES:
+        id_refs = getattr(request, field_name)
+        if id_refs is None:
+            selected_ids[field_name] = None
+            continue
+        ids = [id_ref.id_ for id_ref in id_refs]
+        if ids:
+            found = get_related_records(
+                python_icat,
+                session_id,
+                client_pool,
+                RELATED_ENTITIES[field_name],
+                investigation_id,
+                ids,
+            )
+            missing_ids = sorted(set(ids) - {record["id"] for record in found})
+            if missing_ids:
+                raise BadRequestError(
+                    f"Not found in investigation {investigation_id}: {field_name}: {', '.join(map(str, missing_ids))}",
+                )
+        selected_ids[field_name] = ids
+    return investigation, selected_ids
+
+
 def get_metadata_selection(
     python_icat: PythonICAT,
     session_id: str,
@@ -227,38 +290,7 @@ def get_metadata_selection(
     :raises BadRequestError: If a supplied ID does not belong to the investigation
     """
     investigation_id = request.id_
-    # Raises a MissingRecordError (404) if the investigation does not exist or the user cannot see it
-    investigation = python_icat.get_with_id(
-        session_id=session_id,
-        entity_type="Investigation",
-        id_=investigation_id,
-        includes=INVESTIGATION_INCLUDES,
-        client_pool=client_pool,
-    )
-
-    selected_ids = {}
-    # Check the supplied lists first, stopping at the first ID that does not belong to the investigation
-    for field_name in RELATED_ENTITIES:
-        id_refs = getattr(request, field_name)
-        if id_refs is None:
-            selected_ids[field_name] = None
-            continue
-        ids = [id_ref.id_ for id_ref in id_refs]
-        if ids:
-            found = get_related_records(
-                python_icat,
-                session_id,
-                client_pool,
-                RELATED_ENTITIES[field_name],
-                investigation_id,
-                ids,
-            )
-            missing_ids = sorted(set(ids) - {record["id"] for record in found})
-            if missing_ids:
-                raise BadRequestError(
-                    f"Not found in investigation {investigation_id}: {field_name}: {', '.join(map(str, missing_ids))}",
-                )
-        selected_ids[field_name] = ids
+    investigation, selected_ids = check_metadata_selection(python_icat, session_id, client_pool, request)
 
     def fetch(field_name):
         if selected_ids[field_name] == []:
