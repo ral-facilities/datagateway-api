@@ -245,7 +245,7 @@ jobs:
     # The job builds the Docker image in all cases and also pushes the image to Harbor only if something is
     # pushed to the main branch.
     needs: [tests, linting, formatting, generator-script-testing, image-scan]
-    if: ${{ inputs.push-docker-image-to-harbor != null && inputs.push-docker-image-to-harbor || 'false' }}
+    if: ${{ inputs.push-docker-image-to-harbor != null && inputs.push-docker-image-to-harbor || false }}
     uses: ./.github/workflows/push.yml
     name: Docker
     secrets:
