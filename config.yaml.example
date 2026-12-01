@@ -28,6 +28,9 @@ datagateway_api:
 read_only_api:
   extension: "/read-only-api"
 
+# metadata_selector_api:
+#   extension: "/metadata-selector"
+
 search_api:
   extension: "/search-api"
   mechanism: "anon"

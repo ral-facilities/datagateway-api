@@ -1,0 +1,4 @@
+from datagateway_api.metadata_selector_api.models.request import MetadataSelectorRequest, RELATED_ENTITIES
+from datagateway_api.metadata_selector_api.models.response import MetadataSelectorResponse
+
+__all__ = [MetadataSelectorRequest, MetadataSelectorResponse, RELATED_ENTITIES]

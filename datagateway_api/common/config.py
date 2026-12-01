@@ -129,6 +129,10 @@ class SearchAPI(DataGatewayAPI):
     search_scoring: SearchScoring
 
 
+class MetadataSelectorAPI(DataGatewayAPI):
+    pass
+
+
 class Config(BaseSettings):
     """
     Overall configuration model for the application.
@@ -143,11 +147,17 @@ class Config(BaseSettings):
     datagateway_api: DataGatewayAPI | None = None
     read_only_api: ReadOnlyAPI | None = None
     search_api: SearchAPI | None = None
+    metadata_selector_api: MetadataSelectorAPI | None = None
 
     @computed_field
     @cached_property
     def multi_api_count(self) -> int:
-        return (self.datagateway_api is not None) + (self.read_only_api is not None) + (self.search_api is not None)
+        return (
+            (self.datagateway_api is not None)
+            + (self.read_only_api is not None)
+            + (self.search_api is not None)
+            + (self.metadata_selector_api is not None)
+        )
 
     @staticmethod
     def _validate_api_extension(
@@ -170,6 +180,7 @@ class Config(BaseSettings):
         Config._validate_api_extension(extensions=extensions, sub_api_config=self.datagateway_api)
         Config._validate_api_extension(extensions=extensions, sub_api_config=self.read_only_api)
         Config._validate_api_extension(extensions=extensions, sub_api_config=self.search_api)
+        Config._validate_api_extension(extensions=extensions, sub_api_config=self.metadata_selector_api)
         if self.multi_api_count == 0:
             raise ValueError("At least 1 API must be enabled.")
         elif self.multi_api_count > 1 and "" in extensions:
