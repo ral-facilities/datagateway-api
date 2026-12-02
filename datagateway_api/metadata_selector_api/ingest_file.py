@@ -9,8 +9,8 @@ from icat.query import Query
 
 from datagateway_api.common.exceptions import AuthenticationError, PythonICATError
 from datagateway_api.datagateway_api.icat.helpers import requires_session_id
-from datagateway_api.metadata_selector_api.helpers import ID_BATCH_SIZE
-from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest, RELATED_ENTITIES
+from datagateway_api.metadata_selector_api.helpers import ID_BATCH_SIZE, INVESTIGATION_RELATED_ENTITIES
+from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest
 
 log = logging.getLogger()
 
@@ -281,7 +281,7 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
             return []
         return search_records(
             client,
-            RELATED_ENTITIES[field_name],
+            INVESTIGATION_RELATED_ENTITIES[field_name],
             "investigation.id",
             investigation_id,
             selected_ids[field_name],

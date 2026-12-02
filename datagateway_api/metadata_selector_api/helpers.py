@@ -5,10 +5,26 @@ from object_pool import ObjectPool
 from datagateway_api.common.exceptions import BadRequestError
 from datagateway_api.datagateway_api.icat.filters import PythonICATWhereFilter
 from datagateway_api.datagateway_api.icat.python_icat import PythonICAT
-from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest, RELATED_ENTITIES
+from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest
 
 log = logging.getLogger()
 
+# The ICAT entity of each related list in the request
+INVESTIGATION_RELATED_ENTITIES = {
+    "data_collection_investigations": "DataCollectionInvestigation",
+    "samples": "Sample",
+    "investigation_groups": "InvestigationGroup",
+    "investigation_instruments": "InvestigationInstrument",
+    "study_investigations": "StudyInvestigation",
+    "shifts": "Shift",
+    "funding_references": "InvestigationFunding",
+    "investigation_users": "InvestigationUser",
+    "keywords": "Keyword",
+    "datasets": "Dataset",
+    "publications": "Publication",
+    "investigation_facility_cycles": "InvestigationFacilityCycle",
+    "parameters": "InvestigationParameter",
+}
 # ICAT's default maxIdsInQuery, which also keeps IN lists under Oracle's limit of 1000
 ID_BATCH_SIZE = 500
 
@@ -92,7 +108,7 @@ def check_metadata_selection(
     )
 
     selected_ids = {}
-    for field_name in RELATED_ENTITIES:
+    for field_name in INVESTIGATION_RELATED_ENTITIES:
         id_refs = getattr(request, field_name)
         if id_refs is None:
             selected_ids[field_name] = None
@@ -103,7 +119,7 @@ def check_metadata_selection(
                 python_icat,
                 session_id,
                 client_pool,
-                RELATED_ENTITIES[field_name],
+                INVESTIGATION_RELATED_ENTITIES[field_name],
                 investigation_id,
                 ids,
             )

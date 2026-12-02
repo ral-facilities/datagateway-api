@@ -1,22 +1,6 @@
-from typing import Annotated, Self
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, model_validator
-
-RELATED_ENTITIES = {
-    "data_collection_investigations": "DataCollectionInvestigation",
-    "samples": "Sample",
-    "investigation_groups": "InvestigationGroup",
-    "investigation_instruments": "InvestigationInstrument",
-    "study_investigations": "StudyInvestigation",
-    "shifts": "Shift",
-    "funding_references": "InvestigationFunding",
-    "investigation_users": "InvestigationUser",
-    "keywords": "Keyword",
-    "datasets": "Dataset",
-    "publications": "Publication",
-    "investigation_facility_cycles": "InvestigationFacilityCycle",
-    "parameters": "InvestigationParameter",
-}
+from pydantic import BaseModel, ConfigDict, Field, field_validator, PositiveInt, StringConstraints, ValidationInfo
 
 ShortString = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
@@ -28,11 +12,6 @@ class IdRef(BaseModel):
 
 
 IdRefs = Annotated[list[IdRef], Field(max_length=10000)] | None
-
-
-def _check_unique_ids(field_name: str, id_refs: list[IdRef] | None) -> None:
-    if id_refs is not None and len({id_ref.id_ for id_ref in id_refs}) != len(id_refs):
-        raise ValueError(f"{field_name} contains duplicate ids")
 
 
 class MetadataSelectorRequest(BaseModel):
@@ -57,8 +36,15 @@ class MetadataSelectorRequest(BaseModel):
     investigation_facility_cycles: IdRefs = None
     parameters: IdRefs = None
 
-    @model_validator(mode="after")
-    def _validate_unique_ids(self) -> Self:
-        for field_name in RELATED_ENTITIES:
-            _check_unique_ids(field_name, getattr(self, field_name))
-        return self
+    @field_validator("*", mode="after")
+    @classmethod
+    def validate_unique_ids(cls, value, info: ValidationInfo):
+        """Ensures no ID appears more than once in a list of related IDs. Does not mutate `value`."""
+        if isinstance(value, list):
+            unique_ids = set()
+            for id_ref in value:
+                if id_ref.id_ in unique_ids:
+                    raise ValueError(f"{info.field_name} contains duplicate ids")
+                unique_ids.add(id_ref.id_)
+
+        return value
