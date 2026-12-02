@@ -16,7 +16,7 @@ from icat.exception import (
 from icat.query import Query
 import pytest
 
-from datagateway_api.metadata_selector_api import helpers, ingest_file
+from datagateway_api.metadata_selector_api import ingest_file
 
 INVESTIGATION_1_REQUEST = {
     "id": 1,
@@ -195,7 +195,6 @@ class TestInvestigations:
             headers=valid_icat_credentials_header,
         )
 
-        monkeypatch.setattr(helpers, "ID_BATCH_SIZE", 2)
         monkeypatch.setattr(ingest_file, "ID_BATCH_SIZE", 2)
         monkeypatch.setattr(ingest_file, "SEARCH_CHUNK_SIZE", 4)
         response = test_client.post(

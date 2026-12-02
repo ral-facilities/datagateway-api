@@ -25,19 +25,12 @@ INVESTIGATION_RELATED_ENTITIES = {
     "investigation_facility_cycles": "InvestigationFacilityCycle",
     "parameters": "InvestigationParameter",
 }
-# ICAT's default maxIdsInQuery, which also keeps IN lists under Oracle's limit of 1000
-ID_BATCH_SIZE = 500
-
-
-def _batches(ids):
-    return [ids[start : start + ID_BATCH_SIZE] for start in range(0, len(ids), ID_BATCH_SIZE)]
 
 
 def get_related_record_ids(python_icat, session_id, client_pool, entity_type, investigation_id, ids):
     """
     Gets which of the given IDs are records of an entity that belong to an investigation. The query runs as the
-    requesting user, so only records they are allowed to see are returned. The IDs are queried in batches, so a long
-    list stays within ICAT's limits
+    requesting user, so only records they are allowed to see are returned
 
     :param python_icat: PythonICAT instance used to query ICAT as the requesting user
     :type python_icat: :class:`PythonICAT`
@@ -56,19 +49,16 @@ def get_related_record_ids(python_icat, session_id, client_pool, entity_type, in
     """
     log.info("Checking %d %s IDs belong to investigation %s", len(ids), entity_type, investigation_id)
 
-    found_ids = set()
-    for id_batch in _batches(sorted(ids)):
-        records = python_icat.get_with_filters(
-            session_id=session_id,
-            entity_type=entity_type,
-            filters=[
-                PythonICATWhereFilter("investigation.id", investigation_id, "eq"),
-                PythonICATWhereFilter("id", id_batch, "in"),
-            ],
-            client_pool=client_pool,
-        )
-        found_ids |= {record["id"] for record in records}
-    return found_ids
+    records = python_icat.get_with_filters(
+        session_id=session_id,
+        entity_type=entity_type,
+        filters=[
+            PythonICATWhereFilter("investigation.id", investigation_id, "eq"),
+            PythonICATWhereFilter("id", ids, "in"),
+        ],
+        client_pool=client_pool,
+    )
+    return {record["id"] for record in records}
 
 
 def check_metadata_selection(

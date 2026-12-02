@@ -9,7 +9,7 @@ from icat.query import Query
 
 from datagateway_api.common.exceptions import AuthenticationError, PythonICATError
 from datagateway_api.datagateway_api.icat.helpers import requires_session_id
-from datagateway_api.metadata_selector_api.helpers import ID_BATCH_SIZE, INVESTIGATION_RELATED_ENTITIES
+from datagateway_api.metadata_selector_api.helpers import INVESTIGATION_RELATED_ENTITIES
 from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest
 
 log = logging.getLogger()
@@ -66,6 +66,8 @@ SOURCE_ID_PARAMETERS = {
 }
 SOURCE_ID_UNITS = "N/A"
 SEARCH_CHUNK_SIZE = 500
+# Keeps each IN list small enough for any database ICAT runs on, as some limit how many values it can hold
+ID_BATCH_SIZE = 500
 ICAT_TOO_MANY_ENTITIES = "attempt to return more than"
 
 
