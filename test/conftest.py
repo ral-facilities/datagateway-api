@@ -31,18 +31,24 @@ def test_config_data():
             "allowed_cors_origins": ["*"],
             "allowed_cors_methods": ["*"],
         },
-        "datagateway_api": {
-            "extension": "/datagateway-api",
+        "icat": {
+            "url": "https://localhost:8181",
+            "check_cert": False,
             "client_cache_size": 5,
             "client_pool_init_size": 2,
             "client_pool_max_size": 5,
-            "icat_url": "https://localhost:8181",
-            "icat_check_cert": False,
+        },
+        "datagateway_api": {
+            "extension": "/datagateway-api",
+        },
+        "read_only_api": {
+            "extension": "/read-only-api",
+        },
+        "metadata_selector_api": {
+            "extension": "/metadata-selector",
         },
         "search_api": {
             "extension": "/search-api",
-            "icat_url": "https://localhost.testdomain:8181",
-            "icat_check_cert": True,
             "mechanism": "anon",
             "username": "",
             "password": "",
