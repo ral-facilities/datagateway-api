@@ -1,10 +1,13 @@
+from functools import wraps
 import io
 import logging
 
 from icat.dumpfile import open_dumpfile
 import icat.dumpfile_xml  # noqa: F401 - registers the XML backend with open_dumpfile
+from icat.exception import DataConsistencyError, ICATError, ICATPrivilegesError, ICATSessionError, ICATValidationError
 from icat.query import Query
 
+from datagateway_api.common.exceptions import AuthenticationError, PythonICATError
 from datagateway_api.datagateway_api.icat.helpers import requires_session_id
 from datagateway_api.metadata_selector_api.helpers import ID_BATCH_SIZE
 from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest, RELATED_ENTITIES
@@ -55,13 +58,81 @@ DATASET_INCLUDES = [
     "datasetTechniques.technique",
 ]
 DATAFILE_INCLUDES = ["dataset", "datafileFormat", "parameters.type"]
-SEARCH_CHUNK_SIZE = 100
+# Parameters recording each record's ID in the source ICAT: entity -> (parameter entity, type name, applicability field)
+SOURCE_ID_PARAMETERS = {
+    "Investigation": ("InvestigationParameter", "source_investigation_id", "applicableToInvestigation"),
+    "Dataset": ("DatasetParameter", "source_dataset_id", "applicableToDataset"),
+    "Datafile": ("DatafileParameter", "source_datafile_id", "applicableToDatafile"),
+}
+SOURCE_ID_UNITS = "N/A"
+SEARCH_CHUNK_SIZE = 500
+ICAT_TOO_MANY_ENTITIES = "attempt to return more than"
+
+
+def icat_errors_as_api_errors(function):
+    """
+    Decorator that turns python-icat errors into the API's errors, so they get the same responses as the rest of the
+    API. Session errors are left for `requires_session_id` to handle. Internal and unknown ICAT errors can contain
+    server details, so they are logged and returned with a generic message
+
+    :param function: The function querying ICAT with python-icat
+    :raises AuthenticationError: If the user is not allowed to do something
+    :raises PythonICATError: For any other ICAT error, or if the data cannot be written to the ingest file
+    """
+
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except ICATSessionError:
+            raise
+        except ICATPrivilegesError as e:
+            raise AuthenticationError(str(e)) from e
+        except (ICATValidationError, DataConsistencyError) as e:
+            raise PythonICATError(str(e)) from e
+        except ICATError as e:
+            log.error("ICAT error while writing an ingest file: %s", e)
+            raise PythonICATError() from e
+
+    return wrapper
+
+
+def search_in_chunks(client, query):
+    """
+    Runs a search one chunk at a time. ICAT refuses a search that returns more than its `maxEntities` (10000 by
+    default), counting included records, so a chunk that is too big is halved and retried
+
+    :param client: ICAT client containing an authenticated user
+    :type client: :class:`icat.client.Client`
+    :param query: The query, which must be ordered so the chunks are stable
+    :type query: :class:`icat.query.Query`
+    :return: Every matching record
+    :rtype: :class:`list` of :class:`icat.entity.Entity`
+    """
+    records = []
+    skip = 0
+    chunk_size = SEARCH_CHUNK_SIZE
+    while True:
+        query.setLimit((skip, chunk_size))
+        try:
+            chunk = client.search(query)
+        except ICATValidationError as e:
+            if ICAT_TOO_MANY_ENTITIES not in str(e) or chunk_size == 1:
+                raise
+            chunk_size //= 2
+            log.info("Too many entities for one %s chunk, retrying with %d records", query.entity.BeanName, chunk_size)
+            continue
+        records.extend(chunk)
+        if len(chunk) < chunk_size:
+            return records
+        skip += len(chunk)
 
 
 def search_records(client, entity_type, parent_field, parent_id, ids=None, includes=None):
     """
     Searches for the records of an entity that belong to a parent, as python-icat entities. ID lists are split into
-    batches and results are fetched in chunks, so a large investigation stays within ICAT's limits
+    batches and results are fetched in chunks (see `search_in_chunks`), so a large investigation stays within ICAT's
+    limits
 
     :param client: ICAT client containing an authenticated user
     :type client: :class:`icat.client.Client`
@@ -102,7 +173,7 @@ def search_records(client, entity_type, parent_field, parent_id, ids=None, inclu
                 includes=set(includes or []) or None,
                 order=["id"],
             )
-            records.extend(client.searchChunked(query, chunksize=SEARCH_CHUNK_SIZE))
+            records.extend(search_in_chunks(client, query))
     return records
 
 
@@ -124,7 +195,60 @@ def collect_shared_ids(entities, shared_ids):
             collect_shared_ids(getattr(entity, relation), shared_ids)
 
 
+def add_source_id_parameters(client, facility, records, existing_parameter_types):
+    """
+    Adds a parameter to each record holding its ID in the source ICAT, so the new ICAT keeps a link back to it. The
+    parameter types and parameters are only created in memory, to be written to the ingest file
+
+    If the source records were themselves copied by the metadata selector, their parameter types already exist and are
+    reused, and their old source ID parameters are replaced, so each record links to the ICAT it is copied from
+
+    :param client: ICAT client containing an authenticated user
+    :type client: :class:`icat.client.Client`
+    :param facility: The facility the parameter types belong to
+    :type facility: :class:`icat.entity.Entity`
+    :param records: The records to add the parameters to, for each entity type in `SOURCE_ID_PARAMETERS`
+    :type records: :class:`dict` of :class:`str` to :class:`list` of :class:`icat.entity.Entity`
+    :param existing_parameter_types: The parameter types already being written to the ingest file
+    :type existing_parameter_types: :class:`list` of :class:`icat.entity.Entity`
+    :return: The new parameter types, which must be written before the records
+    :rtype: :class:`list` of :class:`icat.entity.Entity`
+    """
+    new_parameter_types = []
+    for placeholder_id, (entity_type, (parameter_entity, name, applicable_field)) in enumerate(
+        SOURCE_ID_PARAMETERS.items(),
+        start=1,
+    ):
+        parameter_type = next(
+            (
+                existing
+                for existing in existing_parameter_types
+                if existing.name == name and existing.units == SOURCE_ID_UNITS and existing.facility.id == facility.id
+            ),
+            None,
+        )
+        if parameter_type is None:
+            parameter_type = client.new(
+                "ParameterType",
+                name=name,
+                units=SOURCE_ID_UNITS,
+                valueType="NUMERIC",
+                description=f"ID of the {entity_type} in the source ICAT",
+                facility=facility,
+                **{applicable_field: True},
+            )
+            # python-icat caches unique keys by ID, so each in-memory parameter type needs its own placeholder ID
+            parameter_type.id = -placeholder_id
+            new_parameter_types.append(parameter_type)
+        for record in records[entity_type]:
+            record.parameters = [
+                parameter for parameter in record.parameters if parameter.type.id != parameter_type.id
+            ] + [client.new(parameter_entity, type=parameter_type, numericValue=record.id)]
+    return new_parameter_types
+
+
 @requires_session_id
+@icat_errors_as_api_errors
 def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, **kwargs):
     """
     Writes the new investigation as an ICAT ingest file in python-icat's XML dump format, which `icatingest` can load
@@ -136,7 +260,8 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
     its samples, datasets and datafiles. The request must already have been checked with `check_metadata_selection`
 
     `name` and `visit_id` always come from the request. `title` and `summary` come from the request when supplied,
-    otherwise from the source investigation
+    otherwise from the source investigation. The investigation, each dataset and each datafile get a parameter holding
+    their ID in the source ICAT (see `SOURCE_ID_PARAMETERS`)
 
     :param session_id: The session ID of the requesting user
     :type session_id: :class:`str`
@@ -203,6 +328,13 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
             search_records(client, entity_type, "id", ids, includes=SHARED_ENTITY_INCLUDES[entity_type]) if ids else []
         )
         collect_shared_ids(shared[entity_type], shared_ids)
+
+    shared["ParameterType"] += add_source_id_parameters(
+        client,
+        investigation.facility,
+        {"Investigation": [investigation], "Dataset": datasets, "Datafile": datafiles},
+        shared["ParameterType"],
+    )
 
     ingest_file = io.BytesIO()
     with open_dumpfile(client, ingest_file, "XML", "w") as dumpfile:

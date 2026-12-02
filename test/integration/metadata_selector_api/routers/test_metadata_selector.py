@@ -1,13 +1,22 @@
 from collections import Counter
 import io
+import logging
 import xml.etree.ElementTree as ET  # noqa: N817, S405 - only parses this API's own responses
 
 from fastapi.testclient import TestClient
 from icat.client import Client
 from icat.dumpfile import open_dumpfile
+from icat.exception import (
+    DataConsistencyError,
+    ICATInternalError,
+    ICATPrivilegesError,
+    ICATSessionError,
+    ICATValidationError,
+)
+from icat.query import Query
 import pytest
 
-from datagateway_api.metadata_selector_api import helpers
+from datagateway_api.metadata_selector_api import helpers, ingest_file
 
 INVESTIGATION_1_REQUEST = {
     "id": 1,
@@ -16,66 +25,30 @@ INVESTIGATION_1_REQUEST = {
     "title": "string",
     "summary": "string",
 }
-INVESTIGATION_1_REQUEST_KEYWORDS = [{"id": id_} for id_ in (22, 85, 117, 242, 263, 362, 469, 480, 495)]
-INVESTIGATION_1_RELATED_IDS = {
-    "dataCollectionInvestigations": [1],
-    "samples": [1],
-    "investigationGroups": [1],
-    "investigationInstruments": [1],
-    "studyInvestigations": [1],
-    "shifts": [1],
-    "fundingReferences": [1],
-    "investigationUsers": [1],
-    "keywords": [22, 85, 117, 242, 263, 362, 469, 480, 495],
-    "datasets": [1, 61],
-    "publications": [59, 118, 177],
-    "investigationFacilityCycles": [],
-    "parameters": [1],
-}
 
 
-def related_ids(investigation: dict) -> dict[str, list[int]]:
-    return {
-        relationship: [record["id"] for record in investigation[relationship]]
-        for relationship in INVESTIGATION_1_RELATED_IDS
-    }
+def ingest_file_records(content: bytes) -> list[ET.Element]:
+    return list(ET.fromstring(content).find("data"))  # noqa: S314
 
 
 class TestInvestigations:
     @pytest.mark.parametrize(
-        ["body", "expected_related_ids"],
+        ["body", "expected_counts"],
         [
-            pytest.param(INVESTIGATION_1_REQUEST, INVESTIGATION_1_RELATED_IDS, id="omitted lists select everything"),
             pytest.param(
-                {
-                    **INVESTIGATION_1_REQUEST,
-                    "keywords": [{"id": 85}, {"id": 22}],
-                    "investigation_users": [],
-                    "parameters": [],
-                    "publications": [],
-                    "funding_references": [],
-                    "datasets": [{"id": 61}],
-                },
-                {
-                    **INVESTIGATION_1_RELATED_IDS,
-                    "keywords": [22, 85],
-                    "investigationUsers": [],
-                    "parameters": [],
-                    "publications": [],
-                    "fundingReferences": [],
-                    "datasets": [61],
-                },
-                id="supplied and empty lists are used as given",
+                INVESTIGATION_1_REQUEST,
+                {"investigation": 1, "sample": 1, "dataset": 2, "datafile": 30},
+                id="omitted lists select everything",
             ),
             pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": [{"id": 1}]},
-                {**INVESTIGATION_1_RELATED_IDS, "samples": [1], "datasets": [1]},
+                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": [{"id": 61}]},
+                {"investigation": 1, "sample": 1, "dataset": 1, "datafile": 15},
                 id="samples used by the selected datasets are added",
             ),
             pytest.param(
                 {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": []},
-                {**INVESTIGATION_1_RELATED_IDS, "samples": [], "datasets": []},
-                id="no samples are added without datasets",
+                {"investigation": 1, "sample": 0, "dataset": 0, "datafile": 0},
+                id="no datasets",
             ),
         ],
     )
@@ -84,7 +57,7 @@ class TestInvestigations:
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
         body: dict,
-        expected_related_ids: dict[str, list[int]],
+        expected_counts: dict[str, int],
     ) -> None:
         response = test_client.post(
             url="/metadata-selector/investigations",
@@ -92,36 +65,42 @@ class TestInvestigations:
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
-        assert related_ids(response.json()) == expected_related_ids
+        assert response.headers["content-type"] == "application/xml"
+        counts = Counter(record.tag for record in ingest_file_records(response.content))
+        assert {tag: counts[tag] for tag in expected_counts} == expected_counts
 
-    def test_post_investigation_fields(
+    def test_post_investigation_is_self_contained(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
     ) -> None:
-        source = test_client.get(
-            url="/datagateway-api/investigations/1",
-            headers=valid_icat_credentials_header,
-        ).json()
-
         response = test_client.post(
             url="/metadata-selector/investigations",
-            json={"id": 1, "name": "string", "visit_id": "string"},
+            json={**INVESTIGATION_1_REQUEST, "keywords": [{"id": 22}, {"id": 85}]},
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
-        investigation = response.json()
-        assert investigation["name"] == "string"
-        assert investigation["visitId"] == "string"
-        assert investigation["title"] == source["title"]
-        assert investigation["summary"] == source["summary"]
-        assert investigation["facility"]["name"] == "LILS"
-        assert investigation["type"]["facility"]["name"] == "LILS"
+        records = ingest_file_records(response.content)
 
-    def test_post_investigation_nests_related_records(
+        keys = [record.get("id") for record in records if record.get("id")]
+        assert len(keys) == len(set(keys))
+        defined = set()
+        for record in records:
+            for element in record.iter():
+                assert element.get("ref") is None or element.get("ref") in defined, element.get("ref")
+            defined.add(record.get("id"))
+
+        investigation = next(record for record in records if record.tag == "investigation")
+        assert investigation.findtext("name") == "string"
+        assert investigation.findtext("visitId") == "string"
+        assert investigation.find("facility").get("ref") == "Facility_name-LILS"
+        assert [keyword.findtext("name") for keyword in investigation.findall("keywords")] == ["number22", "shoulder85"]
+
+    def test_post_investigation_can_be_read_by_python_icat(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
+        icat_client: Client,
     ) -> None:
         response = test_client.post(
             url="/metadata-selector/investigations",
@@ -129,58 +108,111 @@ class TestInvestigations:
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
-        investigation = response.json()
 
-        assert investigation["investigationUsers"][0]["user"]["name"]
-        assert investigation["parameters"][0]["type"]["facility"]["name"] == "LILS"
-        assert investigation["samples"][0]["type"]["facility"]["name"] == "LILS"
-        assert investigation["fundingReferences"][0]["funding"]["funderName"]
-        assert investigation["investigationGroups"][0]["grouping"]["name"]
-        assert investigation["investigationInstruments"][0]["instrument"]["facility"]["name"] == "LILS"
+        datasets = []
+        with open_dumpfile(icat_client, io.BytesIO(response.content), "XML", "r") as dumpfile:
+            for entity in dumpfile.getobjs():
+                if entity.BeanName == "Dataset":
+                    datasets.append((entity.name, entity.investigation.name, entity.sample.name))
+        assert datasets == [("DATASET 1", "string", "SAMPLE 1"), ("DATASET 61", "string", "SAMPLE 1")]
 
-        dataset = investigation["datasets"][0]
-        assert dataset["type"]["facility"]["name"] == "LILS"
-        assert dataset["sample"]["id"] == 1
-        assert "type" not in dataset["sample"] and "parameters" not in dataset["sample"]
-        assert "type" not in investigation["parameters"][0]["type"]["permissibleStringValues"][0]
-        assert "investigation" not in dataset
-        assert len(dataset["datafiles"]) == 15
-        assert dataset["datafiles"][0]["parameters"][0]["type"]["facility"]["name"] == "LILS"
-        assert "dataset" not in dataset["datafiles"][0]
+    def test_post_investigation_records_source_ids(
+        self,
+        test_client: TestClient,
+        valid_icat_credentials_header: dict[str, str],
+        icat_client: Client,
+    ) -> None:
+        response = test_client.post(
+            url="/metadata-selector/investigations",
+            json=INVESTIGATION_1_REQUEST,
+            headers=valid_icat_credentials_header,
+        )
+        assert response.status_code == 200, response.text
+        records = ingest_file_records(response.content)
 
-    def test_post_investigation_in_pages_and_batches(
+        source_id_types = {
+            record.findtext("name"): record
+            for record in records
+            if record.tag == "parameterType" and record.findtext("name").startswith("source_")
+        }
+        for name, applicable_field in [
+            ("source_investigation_id", "applicableToInvestigation"),
+            ("source_dataset_id", "applicableToDataset"),
+            ("source_datafile_id", "applicableToDatafile"),
+        ]:
+            parameter_type = source_id_types[name]
+            assert parameter_type.findtext("units") == "N/A"
+            assert parameter_type.findtext("valueType") == "NUMERIC"
+            assert parameter_type.findtext(applicable_field) == "true"
+            assert parameter_type.find("facility").get("ref") == "Facility_name-LILS"
+
+        def source_ids(tag: str, type_name: str) -> list[tuple[str, int]]:
+            return sorted(
+                (record.findtext("name"), int(parameter.findtext("numericValue")))
+                for record in records
+                if record.tag == tag
+                for parameter in record.findall("parameters")
+                if parameter.find("type").get("ref") == source_id_types[type_name].get("id")
+            )
+
+        assert source_ids("investigation", "source_investigation_id") == [("string", 1)]
+        source_datasets = icat_client.search(Query(icat_client, "Dataset", conditions={"investigation.id": "= 1"}))
+        assert source_ids("dataset", "source_dataset_id") == sorted((d.name, d.id) for d in source_datasets)
+        source_datafiles = icat_client.search(
+            Query(icat_client, "Datafile", conditions={"dataset.investigation.id": "= 1"}),
+        )
+        assert source_ids("datafile", "source_datafile_id") == sorted((d.name, d.id) for d in source_datafiles)
+        assert icat_client.search("SELECT COUNT(p) FROM ParameterType p WHERE p.name LIKE 'source%'") == [0]
+
+    def test_post_investigation_records_source_id_without_selected_parameters(
+        self,
+        test_client: TestClient,
+        valid_icat_credentials_header: dict[str, str],
+    ) -> None:
+        response = test_client.post(
+            url="/metadata-selector/investigations",
+            json={**INVESTIGATION_1_REQUEST, "parameters": []},
+            headers=valid_icat_credentials_header,
+        )
+        assert response.status_code == 200, response.text
+        investigation = next(
+            record for record in ingest_file_records(response.content) if record.tag == "investigation"
+        )
+        [parameter] = investigation.findall("parameters")
+        assert parameter.findtext("numericValue") == "1"
+        assert "source=5Finvestigation=5Fid" in parameter.find("type").get("ref")
+
+    def test_post_investigation_in_batches_and_chunks(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        body = {**INVESTIGATION_1_REQUEST, "keywords": INVESTIGATION_1_REQUEST_KEYWORDS}
+        body = {**INVESTIGATION_1_REQUEST, "keywords": [{"id": id_} for id_ in (22, 85, 117, 242, 263)]}
         expected = test_client.post(
             url="/metadata-selector/investigations",
             json=body,
             headers=valid_icat_credentials_header,
-        ).json()
+        )
 
-        monkeypatch.setattr(helpers, "PAGE_SIZE", 4)
         monkeypatch.setattr(helpers, "ID_BATCH_SIZE", 2)
+        monkeypatch.setattr(ingest_file, "ID_BATCH_SIZE", 2)
+        monkeypatch.setattr(ingest_file, "SEARCH_CHUNK_SIZE", 4)
         response = test_client.post(
             url="/metadata-selector/investigations",
             json=body,
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
-        assert response.json() == expected
+        assert [ET.tostring(record) for record in ingest_file_records(response.content)] == [
+            ET.tostring(record) for record in ingest_file_records(expected.content)
+        ]
 
     @pytest.mark.parametrize(
         ["body", "status_code", "message"],
         [
             pytest.param(
-                {
-                    **INVESTIGATION_1_REQUEST,
-                    "keywords": [{"id": 22}, {"id": 999999}],
-                    "samples": [{"id": 2}],
-                    "datasets": [{"id": 1}, {"id": 2}],
-                },
+                {**INVESTIGATION_1_REQUEST, "samples": [{"id": 2}], "datasets": [{"id": 2}]},
                 400,
                 "Not found in investigation 1: samples: 2",
                 id="stops at the first list with ids not in the investigation",
@@ -233,124 +265,97 @@ class TestInvestigations:
         )
         assert response.status_code == 403, response.text
 
-
-def ingest_file_records(content: bytes) -> list[ET.Element]:
-    return list(ET.fromstring(content).find("data"))  # noqa: S314
-
-
-class TestInvestigationsXml:
     @pytest.mark.parametrize(
-        ["body", "expected_counts"],
+        ["error", "status_code", "message"],
         [
             pytest.param(
-                INVESTIGATION_1_REQUEST,
-                {"investigation": 1, "sample": 1, "dataset": 2, "datafile": 30},
-                id="omitted lists select everything",
+                DataConsistencyError("Required relation 'facility' not present in Instrument"),
+                500,
+                "Required relation 'facility' not present in Instrument",
+                id="data consistency error",
             ),
+            pytest.param(ICATValidationError("Invalid query"), 500, "Invalid query", id="validation error"),
             pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": [{"id": 61}]},
-                {"investigation": 1, "sample": 1, "dataset": 1, "datafile": 15},
-                id="samples used by the selected datasets are added",
+                ICATInternalError("SQL error in table X"),
+                500,
+                "Python ICAT error",
+                id="internal error hidden",
             ),
-            pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": []},
-                {"investigation": 1, "sample": 0, "dataset": 0, "datafile": 0},
-                id="no datasets",
-            ),
+            pytest.param(ICATPrivilegesError("No read access"), 403, "No read access", id="privileges error"),
+            pytest.param(ICATSessionError("Session expired"), 403, "Session expired", id="session error"),
         ],
     )
-    def test_post_investigation_xml(
+    def test_icat_error_post_investigation(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
-        body: dict,
-        expected_counts: dict[str, int],
-    ) -> None:
-        response = test_client.post(
-            url="/metadata-selector/investigations/xml",
-            json=body,
-            headers=valid_icat_credentials_header,
-        )
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"] == "application/xml"
-        counts = Counter(record.tag for record in ingest_file_records(response.content))
-        assert {tag: counts[tag] for tag in expected_counts} == expected_counts
-
-    def test_post_investigation_xml_is_self_contained(
-        self,
-        test_client: TestClient,
-        valid_icat_credentials_header: dict[str, str],
-    ) -> None:
-        response = test_client.post(
-            url="/metadata-selector/investigations/xml",
-            json={**INVESTIGATION_1_REQUEST, "keywords": [{"id": 22}, {"id": 85}]},
-            headers=valid_icat_credentials_header,
-        )
-        assert response.status_code == 200, response.text
-
-        defined = set()
-        for record in ingest_file_records(response.content):
-            for element in record.iter():
-                assert element.get("ref") is None or element.get("ref") in defined, element.get("ref")
-            defined.add(record.get("id"))
-
-        investigation = next(
-            record for record in ingest_file_records(response.content) if record.tag == "investigation"
-        )
-        assert investigation.findtext("name") == "string"
-        assert investigation.findtext("visitId") == "string"
-        assert investigation.find("facility").get("ref") == "Facility_name-LILS"
-        assert [keyword.findtext("name") for keyword in investigation.findall("keywords")] == ["number22", "shoulder85"]
-
-    def test_post_investigation_xml_can_be_read_by_python_icat(
-        self,
-        test_client: TestClient,
-        valid_icat_credentials_header: dict[str, str],
-        icat_client: Client,
-    ) -> None:
-        response = test_client.post(
-            url="/metadata-selector/investigations/xml",
-            json=INVESTIGATION_1_REQUEST,
-            headers=valid_icat_credentials_header,
-        )
-        assert response.status_code == 200, response.text
-
-        datasets = []
-        with open_dumpfile(icat_client, io.BytesIO(response.content), "XML", "r") as dumpfile:
-            for entity in dumpfile.getobjs():
-                if entity.BeanName == "Dataset":
-                    datasets.append((entity.name, entity.investigation.name, entity.sample.name))
-        assert datasets == [("DATASET 1", "string", "SAMPLE 1"), ("DATASET 61", "string", "SAMPLE 1")]
-
-    @pytest.mark.parametrize(
-        ["body", "status_code", "message"],
-        [
-            pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [{"id": 2}], "datasets": [{"id": 2}]},
-                400,
-                "Not found in investigation 1: samples: 2",
-                id="stops at the first list with ids not in the investigation",
-            ),
-            pytest.param(
-                {**INVESTIGATION_1_REQUEST, "id": 999999},
-                404,
-                "No result found",
-                id="missing investigation",
-            ),
-        ],
-    )
-    def test_invalid_post_investigation_xml(
-        self,
-        test_client: TestClient,
-        valid_icat_credentials_header: dict[str, str],
-        body: dict,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
         status_code: int,
         message: str,
     ) -> None:
+        def raise_error(*args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(ingest_file, "search_records", raise_error)
         response = test_client.post(
-            url="/metadata-selector/investigations/xml",
-            json=body,
+            url="/metadata-selector/investigations",
+            json=INVESTIGATION_1_REQUEST,
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == status_code, response.text
         assert response.json() == {"message": message}
+
+
+class TestSearchRecords:
+    def test_chunks_are_halved_when_icat_returns_too_many_entities(
+        self,
+        icat_client: Client,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        caplog.set_level(logging.INFO)
+        monkeypatch.setattr(ingest_file, "SEARCH_CHUNK_SIZE", 5000)
+        dataset_ids = icat_client.search(Query(icat_client, "Dataset", attributes="id"))
+
+        datafiles = ingest_file.search_records(
+            icat_client,
+            "Datafile",
+            "dataset.id",
+            dataset_ids,
+            includes=["dataset", "datafileFormat.facility", "parameters.type.facility"],
+        )
+
+        datafile_ids = [datafile.id for datafile in datafiles]
+        assert len(datafile_ids) == len(set(datafile_ids)) == icat_client.search("SELECT COUNT(d) FROM Datafile d")[0]
+        assert "Too many entities for one Datafile chunk" in caplog.text
+
+    def test_source_id_parameters_replace_those_from_an_earlier_copy(self, icat_client: Client) -> None:
+        investigation = icat_client.search(
+            Query(icat_client, "Investigation", conditions={"id": "= 1"}, includes={"facility", "parameters.type"}),
+        )[0]
+        earlier_type = icat_client.new(
+            "ParameterType",
+            id=999999,
+            name="source_investigation_id",
+            units="N/A",
+            valueType="NUMERIC",
+            facility=investigation.facility,
+        )
+        investigation.parameters.append(
+            icat_client.new("InvestigationParameter", type=earlier_type, numericValue=12345),
+        )
+
+        new_types = ingest_file.add_source_id_parameters(
+            icat_client,
+            investigation.facility,
+            {"Investigation": [investigation], "Dataset": [], "Datafile": []},
+            [earlier_type],
+        )
+
+        assert sorted(parameter_type.name for parameter_type in new_types) == [
+            "source_datafile_id",
+            "source_dataset_id",
+        ]
+        source_parameters = [p for p in investigation.parameters if p.type.name == "source_investigation_id"]
+        assert [(p.type.id, p.numericValue) for p in source_parameters] == [(999999, 1)]
