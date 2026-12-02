@@ -20,20 +20,13 @@ def metadata_selector_endpoints(python_icat: PythonICAT, client_pool: ObjectPool
         "/investigations",
         summary="Post a new Investigation as an ICAT ingest file",
         description=(
-            "Post a new Investigation made from the data and metadata of an existing one. `id` is the ID of the "
-            "existing (source) Investigation, and `name`, `visit_id`, `title` and `summary` describe the new one. "
-            "`title` and `summary` default to the source Investigation's.\n\n"
-            "Each list (`samples`, `keywords`, `datasets`, `investigation_users` etc.) holds the IDs of the source "
-            "Investigation's related records to copy. A list that is not supplied copies every related record of that "
-            "type, while a supplied list, even an empty one, is used as given. Every supplied ID must belong to the "
-            "source Investigation. Samples used by the selected Datasets are always added.\n\n"
-            "Returns the new Investigation as an ICAT ingest file in python-icat's XML dump format, which `icatingest` "
-            "can load straight into another ICAT. "
-            "Every record is written once, with all of its fields, and refers to related records by their unique key "
-            "rather than nesting them. The file is self-contained: it starts with the shared records the "
-            "Investigation refers to (facilities, users, types, instruments, parameter types etc.), followed by the "
-            "Investigation, its Samples, Datasets and Datafiles. IDs and audit fields are not included, as the new "
-            "ICAT assigns its own."
+            "Create an ICAT ingest file for a new Investigation copied from an existing one.\n\n"
+            "`id` is the source Investigation. `name`, `visit_id`, `title` and `summary` describe the new one, and "
+            "`title` and `summary` default to the source's.\n\n"
+            "Each list (e.g. `datasets`, `keywords`) gives the IDs of the source records to copy. Leave a list out to "
+            "copy every record of that type, or send `[]` to copy none.\n\n"
+            "Returns XML in python-icat's dump format, ready for `icatingest`. The Investigation, Datasets and "
+            "Datafiles each get a `source_*_id` parameter with their ID in the source ICAT."
         ),
         response_class=Response,
         responses={
