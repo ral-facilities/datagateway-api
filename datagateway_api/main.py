@@ -23,8 +23,9 @@ from datagateway_api.search_api.models import Dataset, Instrument, ScoredDocumen
 datagateway_api_enabled = config.datagateway_api is not None
 read_only_api_enabled = config.read_only_api is not None
 search_api_enabled = config.search_api is not None
+metadata_selector_api_enabled = config.metadata_selector_api is not None
 
-if datagateway_api_enabled or read_only_api_enabled:
+if datagateway_api_enabled or read_only_api_enabled or metadata_selector_api_enabled:
     from datagateway_api.auth.session_bearer import SessionBearer
     from datagateway_api.common.entity_endpoint_dict import endpoints
     from datagateway_api.datagateway_api.build_models import build_datagateway_api_model
@@ -37,6 +38,9 @@ if datagateway_api_enabled or read_only_api_enabled:
 if search_api_enabled:
     from datagateway_api.search_api.routers.entity import create_search_collection_router
 
+if metadata_selector_api_enabled:
+    from datagateway_api.metadata_selector_api.routers.metadata_selector import metadata_selector_endpoints
+
 setup_logger()
 logger = logging.getLogger()
 enabled_apis = []
@@ -46,6 +50,8 @@ if read_only_api_enabled:
     enabled_apis.append("read-only-api")
 if search_api_enabled:
     enabled_apis.append("search-api")
+if metadata_selector_api_enabled:
+    enabled_apis.append("metadata-selector-api")
 logger.info("Logging now setup: %s", ", ".join(enabled_apis))
 
 
@@ -158,6 +164,21 @@ def create_search_api_app() -> FastAPI:
     return search_api_app
 
 
+def create_metadata_selector_app() -> FastAPI:
+    metadata_selector_app = FastAPI(title="Metadata Selector API", separate_input_output_schemas=False)
+    enable_cors(metadata_selector_app)
+    register_common_handlers(metadata_selector_app)
+    python_icat = PythonICAT()
+    icat_client_pool = create_client_pool()
+    metadata_selector_app.include_router(
+        metadata_selector_endpoints(client_pool=icat_client_pool),
+    )
+    metadata_selector_app.include_router(ping_endpoint(python_icat, client_pool=icat_client_pool))
+    metadata_selector_app.include_router(sessions_endpoints(python_icat, client_pool=icat_client_pool))
+
+    return metadata_selector_app
+
+
 def create_app() -> FastAPI | None:
     app = None
     if config.multi_api_count > 1:
@@ -173,6 +194,8 @@ def create_app() -> FastAPI | None:
             app.mount(path=config.read_only_api.extension, app=create_read_only_app())
         if search_api_enabled:
             app.mount(path=config.search_api.extension, app=create_search_api_app())
+        if metadata_selector_api_enabled:
+            app.mount(path=config.metadata_selector_api.extension, app=create_metadata_selector_app())
 
     elif datagateway_api_enabled:
         app = create_datagateway_app()
@@ -185,6 +208,10 @@ def create_app() -> FastAPI | None:
     elif search_api_enabled:
         app = create_search_api_app()
         app.root_path = f"{config.api.url_prefix}{config.search_api.extension}"
+
+    elif metadata_selector_api_enabled:
+        app = create_metadata_selector_app()
+        app.root_path = f"{config.api.url_prefix}{config.metadata_selector_api.extension}"
 
     return app
 

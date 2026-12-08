@@ -97,4 +97,20 @@ class TestConfig:
         match: str,
     ) -> None:
         with pytest.raises(ValidationError, match=match):
-            Config(datagateway_api=datagateway_api, read_only_api=read_only_api, search_api=None)
+            Config(
+                datagateway_api=datagateway_api,
+                read_only_api=read_only_api,
+                search_api=None,
+                metadata_selector_api=None,
+            )
+
+
+class TestMetadataSelectorAPIConfig:
+    def test_load(self, test_config_data):
+        assert Config.model_validate(test_config_data).metadata_selector_api.extension == "/metadata-selector"
+
+    def test_load_with_same_api_extensions(self, test_config_data):
+        test_config_data["metadata_selector_api"]["extension"] = "/search-api"
+
+        with pytest.raises(ValidationError, match="All api extensions must be unique"):
+            Config.model_validate(test_config_data)
