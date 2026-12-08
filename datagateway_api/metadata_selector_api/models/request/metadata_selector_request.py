@@ -22,19 +22,8 @@ class MetadataSelectorRequest(BaseModel):
     visit_id: ShortString
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)] | None = None
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)] | None = None
-    data_collection_investigations: IdRefs = None
-    samples: IdRefs = None
-    investigation_groups: IdRefs = None
-    investigation_instruments: IdRefs = None
-    study_investigations: IdRefs = None
-    shifts: IdRefs = None
-    funding_references: IdRefs = None
     investigation_users: IdRefs = None
-    keywords: IdRefs = None
     datasets: IdRefs = None
-    publications: IdRefs = None
-    investigation_facility_cycles: IdRefs = None
-    parameters: IdRefs = None
 
     @field_validator("*", mode="after")
     @classmethod

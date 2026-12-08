@@ -19,4 +19,4 @@ class TestMetadataSelectorRequest:
         request = MetadataSelectorRequest.model_validate(
             {**INVESTIGATION, **{field_name: [{"id": 1}, {"id": 2}] for field_name in RELATED_LIST_FIELDS}},
         )
-        assert [id_ref.id_ for id_ref in request.keywords] == [1, 2]
+        assert [id_ref.id_ for id_ref in request.investigation_users] == [1, 2]

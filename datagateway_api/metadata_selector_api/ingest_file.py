@@ -7,9 +7,13 @@ import icat.dumpfile_xml  # noqa: F401 - registers the XML backend with open_dum
 from icat.exception import DataConsistencyError, ICATError, ICATPrivilegesError, ICATSessionError, ICATValidationError
 from icat.query import Query
 
-from datagateway_api.common.exceptions import AuthenticationError, PythonICATError
+from datagateway_api.common.exceptions import (
+    AuthenticationError,
+    BadRequestError,
+    MissingRecordError,
+    PythonICATError,
+)
 from datagateway_api.datagateway_api.icat.helpers import requires_session_id
-from datagateway_api.metadata_selector_api.helpers import INVESTIGATION_RELATED_ENTITIES
 from datagateway_api.metadata_selector_api.models import MetadataSelectorRequest
 
 log = logging.getLogger()
@@ -20,39 +24,16 @@ SHARED_ENTITY_INCLUDES = {
     "Facility": [],
     "Technique": [],
     "User": [],
-    "Grouping": [],
-    "FundingReference": [],
     "InvestigationType": ["facility"],
     "DatasetType": ["facility"],
-    "SampleType": ["facility"],
     "DatafileFormat": ["facility"],
-    "FacilityCycle": ["facility"],
-    "Instrument": ["facility"],
+    "Instrument": ["facility", "instrumentScientists.user"],
     "ParameterType": ["facility", "permissibleStringValues"],
-    "Study": ["user"],
-    "DataCollection": [],
 }
-# Relationships nested inside the Investigation element: request field -> (relationship, includes)
-INVESTIGATION_CHILDREN = {
-    "data_collection_investigations": ("dataCollectionInvestigations", ["dataCollection"]),
-    "investigation_groups": ("investigationGroups", ["grouping"]),
-    "investigation_instruments": ("investigationInstruments", ["instrument"]),
-    "study_investigations": ("studyInvestigations", ["study"]),
-    "shifts": ("shifts", ["instrument"]),
-    "funding_references": ("fundingReferences", ["funding"]),
-    "investigation_users": ("investigationUsers", ["user"]),
-    "keywords": ("keywords", []),
-    "publications": ("publications", []),
-    "investigation_facility_cycles": ("investigationFacilityCycles", ["facilityCycle"]),
-    "parameters": ("parameters", ["type"]),
-}
-# Samples, Datasets and Datafiles are written as separate elements referring to their parent, as in python-icat's
-# icatdump, so a Dataset can refer to a Sample that has already been created
-SAMPLE_INCLUDES = ["investigation", "type", "parameters.type"]
+# Datasets and Datafiles are written as separate elements referring to their parent, as in python-icat's icatdump
 DATASET_INCLUDES = [
     "investigation",
     "type",
-    "sample",
     "parameters.type",
     "datasetInstruments.instrument",
     "datasetTechniques.technique",
@@ -251,7 +232,7 @@ def add_source_id_parameters(client, facility, records, existing_parameter_types
 
 @requires_session_id
 @icat_errors_as_api_errors
-def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, **kwargs):
+def get_ingest_file(session_id, request: MetadataSelectorRequest, **kwargs):
     """
     Writes the new investigation as an ICAT ingest file in python-icat's XML dump format, which `icatingest` can load
     into another ICAT. Every record is written once with all of its fields, and refers to related records by their
@@ -259,7 +240,12 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
 
     The file is one data block, written in this order: the shared records the investigation refers to (facilities,
     users, types, instruments, parameter types etc.), the investigation with its own relationships nested in it, then
-    its samples, datasets and datafiles. The request must already have been checked with `check_metadata_selection`
+    its datasets and datafiles
+
+    It fails fast: the investigation, then the selected users and datasets, are checked as soon as they are fetched,
+    before the datafiles and the shared records. A missing investigation raises a 404, and the first list with an ID
+    that does not belong to the investigation raises a 400. A list that is left out selects every record, and an empty
+    one selects none
 
     `name` and `visit_id` always come from the request. `title` and `summary` come from the request when supplied,
     otherwise from the source investigation. The investigation, each dataset and each datafile get a parameter holding
@@ -269,33 +255,45 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
     :type session_id: :class:`str`
     :param request: The metadata selector request
     :type request: :class:`MetadataSelectorRequest`
-    :param selected_ids: The selected IDs of each related list, where None means every related record
-    :type selected_ids: :class:`dict`
     :return: The ingest file
     :rtype: :class:`bytes`
+    :raises MissingRecordError: If the investigation cannot be found
+    :raises BadRequestError: If a supplied ID does not belong to the investigation
     """
     client = kwargs["client"]
     investigation_id = request.id_
-    selected_ids = dict(selected_ids)
 
-    def search(field_name, includes):
-        if selected_ids[field_name] == []:
-            return []
-        return search_records(
-            client,
-            INVESTIGATION_RELATED_ENTITIES[field_name],
-            "investigation.id",
-            investigation_id,
-            selected_ids[field_name],
-            includes,
+    investigations = client.search(
+        Query(client, "Investigation", conditions={"id": f"= {investigation_id}"}, includes={"facility", "type"}),
+    )
+    if not investigations:
+        raise MissingRecordError("No result found")
+    investigation = investigations[0]
+
+    def search_selected(field_name, entity_type, includes):
+        id_refs = getattr(request, field_name)
+        ids = None if id_refs is None else [id_ref.id_ for id_ref in id_refs]
+        records = (
+            []
+            if ids == []
+            else search_records(client, entity_type, "investigation.id", investigation_id, ids, includes)
         )
+        missing_ids = sorted(set(ids or []) - {record.id for record in records})
+        if missing_ids:
+            raise BadRequestError(
+                f"Not found in investigation {investigation_id}: {field_name}: {', '.join(map(str, missing_ids))}",
+            )
+        return records
 
-    datasets = search("datasets", DATASET_INCLUDES)
-    # Add the samples used by the selected datasets, so no dataset refers to a sample that is not in the file
-    if selected_ids["samples"] is not None:
-        extra_sample_ids = {dataset.sample.id for dataset in datasets if dataset.sample} - set(selected_ids["samples"])
-        selected_ids["samples"] = selected_ids["samples"] + sorted(extra_sample_ids)
-    samples = search("samples", SAMPLE_INCLUDES)
+    users = search_selected("investigation_users", "InvestigationUser", ["user"])
+    datasets = search_selected("datasets", "Dataset", DATASET_INCLUDES)
+    instruments = search_records(
+        client,
+        "InvestigationInstrument",
+        "investigation.id",
+        investigation_id,
+        includes=["instrument"],
+    )
     datafiles = (
         search_records(
             client,
@@ -308,23 +306,20 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
         else []
     )
 
-    investigation = client.search(
-        Query(client, "Investigation", conditions={"id": f"= {investigation_id}"}, includes={"facility", "type"}),
-    )[0]
     investigation.name = request.name
     investigation.visitId = request.visit_id
     if request.title is not None:
         investigation.title = request.title
     if request.summary is not None:
         investigation.summary = request.summary
-    for field_name, (relationship, includes) in INVESTIGATION_CHILDREN.items():
-        setattr(investigation, relationship, search(field_name, includes))
+    investigation.investigationUsers = users
+    investigation.investigationInstruments = instruments
 
     shared_ids = {entity_type: set() for entity_type in SHARED_ENTITY_INCLUDES}
-    collect_shared_ids([investigation, *samples, *datasets, *datafiles], shared_ids)
+    collect_shared_ids([investigation, *datasets, *datafiles], shared_ids)
     shared = {}
-    # Facilities and users are fetched last, as the other shared records refer to them
-    for entity_type in [*SHARED_ENTITY_INCLUDES.keys() - {"Facility", "User"}, "User", "Facility"]:
+    # Fetched in reverse of the write order, so the IDs a type refers to are collected before that type is fetched
+    for entity_type in reversed(SHARED_ENTITY_INCLUDES):
         ids = sorted(shared_ids[entity_type])
         shared[entity_type] = (
             search_records(client, entity_type, "id", ids, includes=SHARED_ENTITY_INCLUDES[entity_type]) if ids else []
@@ -344,7 +339,6 @@ def get_ingest_file(session_id, request: MetadataSelectorRequest, selected_ids, 
             [
                 *(shared[entity_type] for entity_type in SHARED_ENTITY_INCLUDES),
                 [investigation],
-                samples,
                 datasets,
                 datafiles,
             ],

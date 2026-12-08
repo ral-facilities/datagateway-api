@@ -171,7 +171,7 @@ def create_metadata_selector_app() -> FastAPI:
     python_icat = PythonICAT()
     icat_client_pool = create_client_pool()
     metadata_selector_app.include_router(
-        metadata_selector_endpoints(python_icat=python_icat, client_pool=icat_client_pool),
+        metadata_selector_endpoints(client_pool=icat_client_pool),
     )
     metadata_selector_app.include_router(ping_endpoint(python_icat, client_pool=icat_client_pool))
     metadata_selector_app.include_router(sessions_endpoints(python_icat, client_pool=icat_client_pool))

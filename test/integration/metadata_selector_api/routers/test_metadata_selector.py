@@ -37,17 +37,17 @@ class TestInvestigations:
         [
             pytest.param(
                 INVESTIGATION_1_REQUEST,
-                {"investigation": 1, "sample": 1, "dataset": 2, "datafile": 30},
+                {"investigation": 1, "dataset": 2, "datafile": 30},
                 id="omitted lists select everything",
             ),
             pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": [{"id": 61}]},
-                {"investigation": 1, "sample": 1, "dataset": 1, "datafile": 15},
-                id="samples used by the selected datasets are added",
+                {**INVESTIGATION_1_REQUEST, "datasets": [{"id": 61}]},
+                {"investigation": 1, "dataset": 1, "datafile": 15},
+                id="selected datasets",
             ),
             pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [], "datasets": []},
-                {"investigation": 1, "sample": 0, "dataset": 0, "datafile": 0},
+                {**INVESTIGATION_1_REQUEST, "datasets": []},
+                {"investigation": 1, "dataset": 0, "datafile": 0},
                 id="no datasets",
             ),
         ],
@@ -76,7 +76,7 @@ class TestInvestigations:
     ) -> None:
         response = test_client.post(
             url="/metadata-selector/investigations",
-            json={**INVESTIGATION_1_REQUEST, "keywords": [{"id": 22}, {"id": 85}]},
+            json=INVESTIGATION_1_REQUEST,
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
@@ -94,7 +94,7 @@ class TestInvestigations:
         assert investigation.findtext("name") == "string"
         assert investigation.findtext("visitId") == "string"
         assert investigation.find("facility").get("ref") == "Facility_name-LILS"
-        assert [keyword.findtext("name") for keyword in investigation.findall("keywords")] == ["number22", "shoulder85"]
+        assert len(investigation.findall("investigationUsers")) == 1
 
     def test_post_investigation_can_be_read_by_python_icat(
         self,
@@ -113,8 +113,8 @@ class TestInvestigations:
         with open_dumpfile(icat_client, io.BytesIO(response.content), "XML", "r") as dumpfile:
             for entity in dumpfile.getobjs():
                 if entity.BeanName == "Dataset":
-                    datasets.append((entity.name, entity.investigation.name, entity.sample.name))
-        assert datasets == [("DATASET 1", "string", "SAMPLE 1"), ("DATASET 61", "string", "SAMPLE 1")]
+                    datasets.append((entity.name, entity.investigation.name))
+        assert datasets == [("DATASET 1", "string"), ("DATASET 61", "string")]
 
     def test_post_investigation_records_source_ids(
         self,
@@ -164,23 +164,22 @@ class TestInvestigations:
         assert source_ids("datafile", "source_datafile_id") == sorted((d.name, d.id) for d in source_datafiles)
         assert icat_client.search("SELECT COUNT(p) FROM ParameterType p WHERE p.name LIKE 'source%'") == [0]
 
-    def test_post_investigation_records_source_id_without_selected_parameters(
+    def test_post_investigation_selects_users_and_always_copies_instruments(
         self,
         test_client: TestClient,
         valid_icat_credentials_header: dict[str, str],
     ) -> None:
         response = test_client.post(
             url="/metadata-selector/investigations",
-            json={**INVESTIGATION_1_REQUEST, "parameters": []},
+            json={**INVESTIGATION_1_REQUEST, "investigation_users": []},
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
         investigation = next(
             record for record in ingest_file_records(response.content) if record.tag == "investigation"
         )
-        [parameter] = investigation.findall("parameters")
-        assert parameter.findtext("numericValue") == "1"
-        assert "source=5Finvestigation=5Fid" in parameter.find("type").get("ref")
+        assert investigation.findall("investigationUsers") == []
+        assert len(investigation.findall("investigationInstruments")) == 1
 
     def test_post_investigation_in_batches_and_chunks(
         self,
@@ -188,10 +187,9 @@ class TestInvestigations:
         valid_icat_credentials_header: dict[str, str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        body = {**INVESTIGATION_1_REQUEST, "keywords": [{"id": id_} for id_ in (22, 85, 117, 242, 263)]}
         expected = test_client.post(
             url="/metadata-selector/investigations",
-            json=body,
+            json=INVESTIGATION_1_REQUEST,
             headers=valid_icat_credentials_header,
         )
 
@@ -199,7 +197,7 @@ class TestInvestigations:
         monkeypatch.setattr(ingest_file, "SEARCH_CHUNK_SIZE", 4)
         response = test_client.post(
             url="/metadata-selector/investigations",
-            json=body,
+            json=INVESTIGATION_1_REQUEST,
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 200, response.text
@@ -211,9 +209,9 @@ class TestInvestigations:
         ["body", "status_code", "message"],
         [
             pytest.param(
-                {**INVESTIGATION_1_REQUEST, "samples": [{"id": 2}], "datasets": [{"id": 2}]},
+                {**INVESTIGATION_1_REQUEST, "investigation_users": [{"id": 999999}], "datasets": [{"id": 2}]},
                 400,
-                "Not found in investigation 1: samples: 2",
+                "Not found in investigation 1: investigation_users: 999999",
                 id="stops at the first list with ids not in the investigation",
             ),
             pytest.param(
@@ -247,7 +245,7 @@ class TestInvestigations:
     ) -> None:
         response = test_client.post(
             url="/metadata-selector/investigations",
-            json={**INVESTIGATION_1_REQUEST, "keywords": [{"id": 22}, {"id": 22}]},
+            json={**INVESTIGATION_1_REQUEST, "datasets": [{"id": 1}, {"id": 1}]},
             headers=valid_icat_credentials_header,
         )
         assert response.status_code == 422, response.text
@@ -358,3 +356,17 @@ class TestSearchRecords:
         ]
         source_parameters = [p for p in investigation.parameters if p.type.name == "source_investigation_id"]
         assert [(p.type.id, p.numericValue) for p in source_parameters] == [(999999, 1)]
+
+    @pytest.mark.parametrize("field_name", ["samples", "keywords", "parameters", "publications"])
+    def test_relationships_that_cannot_be_selected_are_rejected(
+        self,
+        test_client: TestClient,
+        valid_icat_credentials_header: dict[str, str],
+        field_name: str,
+    ) -> None:
+        response = test_client.post(
+            url="/metadata-selector/investigations",
+            json={**INVESTIGATION_1_REQUEST, field_name: [{"id": 1}]},
+            headers=valid_icat_credentials_header,
+        )
+        assert response.status_code == 422, response.text
