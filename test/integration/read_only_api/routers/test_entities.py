@@ -336,6 +336,24 @@ INVESTIGATION_1_SAMPLES = {
         },
     ],
 }
+INVESTIGATION_1_FUNDING_REFERENCES = {
+    "fundingReferences": [
+        {
+            "createTime": "2026-10-19 15:05:27+00:00",
+            "funding": {
+                "awardNumber": "1105408744",
+                "awardTitle": "Meet establish east chance eight. Night out whether mouth participant chance.",
+                "createTime": "2026-10-19 15:05:19+00:00",
+                "funderIdentifier": "890-64-8926",
+                "funderName": "Kramer PLC",
+                "id": 18,
+                "modTime": "2026-10-19 15:05:19+00:00",
+            },
+            "id": 1,
+            "modTime": "2026-10-19 15:05:27+00:00",
+        },
+    ],
+}
 INVESTIGATION_7 = {
     "doi": "1-113-65712-X",
     "endDate": "2001-11-19 00:00:00+00:00",
@@ -453,7 +471,12 @@ class TestFacilityCycles:
             params={
                 "distinct": ["id", "name", "startDate", "endDate"],
                 "where": json.dumps(
-                    {"name": {"like": "2000"}, "startDate": {"isnull": False}, "endDate": {"isnull": False}},
+                    {
+                        "name": {"like": "2000"},
+                        "description": {"ilike": "suggest"},
+                        "startDate": {"isnull": False},
+                        "endDate": {"isnull": False},
+                    },
                 ),
                 "order": "startDate asc",
             },
@@ -466,18 +489,6 @@ class TestFacilityCycles:
                 "id": 1,
                 "name": "2000 cycle 2",
                 "startDate": "2000-04-02 00:00:00+00:00",
-            },
-            {
-                "endDate": "2000-09-15 00:00:00+00:00",
-                "id": 2,
-                "name": "2000 cycle 3",
-                "startDate": "2000-06-03 00:00:00+00:00",
-            },
-            {
-                "endDate": "2000-11-20 00:00:00+00:00",
-                "id": 3,
-                "name": "2000 cycle 4",
-                "startDate": "2000-08-04 00:00:00+00:00",
             },
         ]
 
@@ -632,6 +643,7 @@ class TestDataPublications:
                     {
                         "title": {"like": "Suggest"},
                         "pid": {"like": "6828"},
+                        "description": {"ilike": "analysis"},
                         "publicationDate": {"isnull": False},
                         "users.user.name": {"eq": "Jenny292"},
                         "users.orderKey": {"neq": "0"},
@@ -695,6 +707,8 @@ class TestInvestigations:
                             "startDate": {"gt": "2000-01-01 00:00:00"},
                             "endDate": {"lt": "2001-01-01 00:00:00"},
                             "investigationInstruments.instrument.name": {"nilike": "1"},
+                            "investigationInstruments.instrument.fullName": {"ilike": "environmental"},
+                            "dataCollectionInvestigations.dataCollection.dataPublications.pid": {"eq": "0-18-209388-3"},
                         },
                     ),
                     "order": "name asc",
@@ -704,6 +718,7 @@ class TestInvestigations:
                         "samples.type",
                         "parameters.type",
                         "publications",
+                        "fundingReferences.funding",
                     ],
                 },
                 [
@@ -714,6 +729,7 @@ class TestInvestigations:
                         **INVESTIGATION_1_PARAMETERS,
                         **INVESTIGATION_1_PUBLICATIONS,
                         **INVESTIGATION_1_SAMPLES,
+                        **INVESTIGATION_1_FUNDING_REFERENCES,
                     },
                 ],
             ),
@@ -952,6 +968,7 @@ class TestDatasets:
                         "id": {"eq": "1"},
                         "investigation.id": {"eq": "1"},
                         "name": {"ilike": "dataset"},
+                        "description": {"ilike": "suggest"},
                         "startDate": {"gte": "1999-01-01 00:00:00"},
                         "createTime": {"isnull": False},
                         "modTime": {"isnull": False},
@@ -1070,6 +1087,7 @@ class TestDatafiles:
                         "dataset.id": {"eq": "1"},
                         "name": {"ilike": "datafile"},
                         "location": {"like": "jpg"},
+                        "fileSize": {"between": [150000000, 160000000]},
                         "datafileCreateTime": {"isnull": False},
                         "datafileModTime": {"isnull": False},
                     },

@@ -56,10 +56,12 @@ class DatasetWhereFilter(DatasetIdFilters):
         alias="dataCollectionDatasets.dataCollection.dataPublications.id",
     )
     name: AnyFilter = None
+    description: AnyFilter = None
     startDate: AnyFilter = None
     endDate: AnyFilter = None
     createTime: AnyFilter = None
     modTime: AnyFilter = None
+    type_name: AnyFilter = Field(default=None, alias="type.name")
 
 
 class DatasetIncludeEnum(StrEnum):
