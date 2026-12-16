@@ -31,6 +31,7 @@ class FacilityCycleWhereFilters(CommonWhereFilters):
         alias="investigationFacilityCycles.investigation.investigationInstruments.instrument.id",
     )
     name: AnyFilter = None
+    description: AnyFilter = None
     startDate: AnyFilter = None
     endDate: AnyFilter = None
 

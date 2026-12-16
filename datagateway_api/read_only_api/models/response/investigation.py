@@ -31,6 +31,18 @@ class Publication(EntityModel):
     repositoryId: str | None = None
 
 
+class FundingReference(EntityModel):
+    funderName: str | None = None
+    funderIdentifier: str | None = None
+    awardNumber: str | None = None
+    awardTitle: str | None = None
+    acknowledgement: str | None = None
+
+
+class InvestigationFunding(EntityModel):
+    funding: FundingReference | None = None
+
+
 class DataCollection(BaseDataCollection):
     dataPublications: list[BaseDataPublication] | None = None
 
@@ -44,4 +56,5 @@ class Investigation(BaseInvestigation):
     samples: list[Sample] | None = None
     parameters: list[Parameter] | None = None
     publications: list[Publication] | None = None
+    fundingReferences: list[InvestigationFunding] | None = None
     dataCollectionInvestigations: list[DataCollectionInvestigation] | None = None

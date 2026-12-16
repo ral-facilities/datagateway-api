@@ -48,6 +48,7 @@ class DataPublicationDistinctEnum(StrEnum):
 class DataPublicationWhereFilters(CommonWhereFilters):
     title: AnyFilter = None
     pid: AnyFilter = None
+    description: AnyFilter = None
     publicationDate: AnyFilter = None
     type_name: AnyFilter = Field(default=None, alias="type.name")
     user_name: EqualFilter | None = Field(default=None, alias="users.user.name")

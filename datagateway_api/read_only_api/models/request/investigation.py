@@ -76,6 +76,7 @@ class InvestigationWhereFilter(CommonWhereFilters):
     title: AnyFilter = None
     name: AnyFilter = None
     visitId: AnyFilter = None
+    summary: AnyFilter = None
     doi: AnyFilter = None
     startDate: AnyFilter = None
     endDate: AnyFilter = None
@@ -84,9 +85,14 @@ class InvestigationWhereFilter(CommonWhereFilters):
     facility_cycle_id: EqualFilter | None = Field(default=None, alias="investigationFacilityCycles.facilityCycle.id")
     instrument_id: EqualFilter | None = Field(default=None, alias="investigationInstruments.instrument.id")
     instrument_name: AnyFilter = Field(default=None, alias="investigationInstruments.instrument.name")
+    instrument_full_name: AnyFilter = Field(default=None, alias="investigationInstruments.instrument.fullName")
     data_publication_id: EqualFilter | None = Field(
         default=None,
         alias="dataCollectionInvestigations.dataCollection.dataPublications.id",
+    )
+    data_publication_pid: AnyFilter = Field(
+        default=None,
+        alias="dataCollectionInvestigations.dataCollection.dataPublications.pid",
     )
     user_role: AnyFilter = Field(default=None, alias="investigationUsers.role")
     user_name: AnyFilter = Field(default=None, alias="investigationUsers.user.name")
@@ -104,6 +110,7 @@ class InvestigationIncludeEnum(StrEnum):
     PUBLICATIONS = "publications"
     DATASETS = "datasets"
     FACILITY_CYCLES = "investigationFacilityCycles.facilityCycle"
+    FUNDING_REFERENCES = "fundingReferences.funding"
     DATA_PUBLICATIONS = "dataCollectionInvestigations.dataCollection.dataPublications"
     DATA_PUBLICATIONS_TYPE = "dataCollectionInvestigations.dataCollection.dataPublications.type"
 

@@ -53,6 +53,7 @@ class DatafileWhereFilters(DatafileIdFilters):
     )
     name: AnyFilter = None
     location: AnyFilter = None
+    fileSize: AnyFilter = None
     datafileCreateTime: AnyFilter = None
     datafileModTime: AnyFilter = None
 
